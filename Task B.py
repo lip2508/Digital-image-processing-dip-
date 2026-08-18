@@ -1,246 +1,296 @@
+# -*- coding: utf-8 -*-
+"""
+Created on Tue Aug 11 21:59:09 2026
+Course Code : CS2014
+
+Task B : Paragraph Extraction
+
+@author: Irfan Wafi bin Ramli, Muhammad Alif Hakimi bin Roslan
+"""
+
+import os
 import cv2
 import numpy as np
-import matplotlib
 import matplotlib.pyplot as plt
-import os
-import sys
-
-# ==========================================
-# SPYDER COMPATIBILITY SETUP
-# ==========================================
-# Spyder replaces sys.stdout with its own TTYOutStream which does NOT support
-# reconfigure(). This wrapper calls flush() directly, which TTYOutStream does
-# support, so prints appear immediately in the console.
-def flush_print(*args, **kwargs):
-    """print() that always flushes — works in Spyder and plain terminal."""
-    print(*args, **kwargs)
-    try:
-        sys.stdout.flush()
-    except Exception:
-        pass
-
-# Set an interactive matplotlib backend so figures open in a window.
-# Tries Qt5Agg first, falls back to TkAgg.
-# If plots still do not appear after this, go to:
-#   Tools > Preferences > IPython console > Graphics > Backend → Qt5
-#   then restart the kernel (Consoles > Restart kernel).
-for _backend in ('Qt5Agg', 'TkAgg'):
-    try:
-        matplotlib.use(_backend)
-        break
-    except Exception:
-        continue
-
-
-# ==========================================
-# TASK B: PARAGRAPHS EXTRACTION
-# ==========================================
-
-def get_histogram_cuts(projection, threshold=0):
-    """
-    Finds contiguous regions in a pixel projection where the pixel
-    count exceeds the given threshold.
-
-    Returns a list of (start, end) index tuples.
-    """
-    in_bounds = False
-    start = 0
-    cuts = []
-
-    for idx, val in enumerate(projection):
-        if val > threshold and not in_bounds:
-            in_bounds = True
-            start = idx
-        elif val <= threshold and in_bounds:
-            in_bounds = False
-            cuts.append((start, idx))
-
-    if in_bounds:
-        cuts.append((start, len(projection)))
-
-    return cuts
-
-
-def plot_histogram_projections(img, vert_proj, horiz_proj):
-    """
-    Visualises the vertical and horizontal histogram projections.
-    Uses plt.pause() so Spyder actually renders the figure.
-    """
-    fig, axes = plt.subplots(1, 3, figsize=(14, 4))
-    try:
-        fig.canvas.manager.set_window_title("Histogram Projections")
-    except Exception:
-        pass  # Some backends do not support set_window_title
-
-    # 1. Grayscale image
-    axes[0].imshow(img, cmap='gray')
-    axes[0].set_title("1. Document Image")
-    axes[0].axis('off')
-
-    # 2. Vertical projection (column segmentation)
-    axes[1].plot(vert_proj, color='navy')
-    axes[1].set_title("2. Vertical Projection (Columns)")
-    axes[1].set_xlabel("Width (Pixels)")
-    axes[1].set_ylabel("Text Pixel Count")
-    axes[1].grid(True, linestyle='--', alpha=0.5)
-
-    # 3. Horizontal projection (row segmentation)
-    axes[2].plot(horiz_proj, range(len(horiz_proj)), color='darkred')
-    axes[2].invert_yaxis()
-    axes[2].set_title("3. Horizontal Projection (Rows)")
-    axes[2].set_xlabel("Text Pixel Count")
-    axes[2].set_ylabel("Height (Pixels)")
-    axes[2].grid(True, linestyle='--', alpha=0.5)
-
-    plt.tight_layout()
-    plt.show()
-    plt.pause(0.5)  # Required for Spyder to actually render the figure
-    flush_print("  [Plot] Histogram projections displayed.")
-
-
-def plot_all_extracted_paragraphs(paragraphs):
-    """
-    Plots all extracted paragraphs stacked vertically in reading order.
-    """
-    num_paras = len(paragraphs)
-    if num_paras == 0:
-        flush_print("  [Warning] No valid paragraphs found to plot.")
-        return
-
-    fig, axes = plt.subplots(num_paras, 1, figsize=(8, max(2 * num_paras, 3)))
-    try:
-        fig.canvas.manager.set_window_title("Extracted Paragraphs")
-    except Exception:
-        pass
-
-    # Ensure axes is always a list even when there is only one subplot
-    if num_paras == 1:
-        axes = [axes]
-
-    for idx, para in enumerate(paragraphs):
-        axes[idx].imshow(cv2.cvtColor(para, cv2.COLOR_BGR2RGB))
-        axes[idx].set_title(f"Extracted Paragraph #{idx + 1}", fontsize=10)
-        axes[idx].axis('off')
-
-    plt.tight_layout()
-    plt.show()
-    plt.pause(0.5)  # Required for Spyder to actually render the figure
-    flush_print(f"  [Plot] {num_paras} paragraph(s) displayed.")
-
-
-def extract_paragraphs(image_path):
-    """
-    Identifies, extracts, and orders paragraphs from a document image
-    using horizontal and vertical histogram projections.
-
-    Parameters
-    ----------
-    image_path : str
-        Path to the input image file.
-
-    Returns
-    -------
-    list of numpy.ndarray
-        Cropped BGR images of each detected paragraph, in reading order.
-    """
-    flush_print(f"\n{'='*50}")
-    flush_print(f"  Processing: {image_path}")
-    flush_print(f"{'='*50}")
-
-    # --- File validation ---
-    if not os.path.exists(image_path):
-        flush_print(f"\n  [ERROR] File not found: '{image_path}'")
-        flush_print(f"  Current working directory: {os.getcwd()}")
-        flush_print("  Files in current directory:")
-        for f in os.listdir('.'):
-            flush_print(f"    - {f}")
-        return []
-
+ 
+ 
+def load_and_binarize(image_path):
+    # convert to grayscale, then threshold to binary (Otsu's method picks the threshold)
+    # text = foreground (1/white), background = 0/black
     img = cv2.imread(image_path)
-    if img is None:
-        flush_print(f"\n  [ERROR] OpenCV could not read '{image_path}'.")
-        flush_print("  The file may be corrupted or in an unsupported format.")
-        return []
-
-    flush_print(f"  Image loaded: {img.shape[1]}w x {img.shape[0]}h pixels, "
-                f"{img.shape[2]} channels")
-
-    # --- Pre-processing ---
     gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
-
-    # Invert threshold: text pixels → 1, background → 0
-    _, binary = cv2.threshold(gray, 200, 255, cv2.THRESH_BINARY_INV)
-    binary_bin = binary // 255
-
-    # --- Histogram projections ---
-    vert_proj  = np.sum(binary_bin, axis=0)  # Sum across rows   → column profile
-    horiz_proj = np.sum(binary_bin, axis=1)  # Sum across columns → row profile
-
-    flush_print("\n  Displaying histogram projections...")
-    plot_histogram_projections(gray, vert_proj, horiz_proj)
-
-    # --- Column detection (left → right) ---
-    col_cuts = get_histogram_cuts(vert_proj, threshold=5)
-    flush_print(f"\n  Detected {len(col_cuts)} vertical text column(s).")
-
-    paragraphs = []
-
-    for col_idx, (c_start, c_end) in enumerate(col_cuts):
-        col_width = c_end - c_start
-
-        # Skip very narrow columns (noise / vertical rules)
-        if col_width < 20:
-            flush_print(f"  [Skip] Column {col_idx + 1}: too narrow ({col_width}px)")
+    _, binary = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
+    return img, binary
+ 
+ 
+def find_zero_runs(profile, min_gap):
+    # find stretches of 0s in the histogram profile (these are the gaps)
+    is_zero = profile == 0
+    runs = []
+    in_run = False
+    start = 0
+    for i, val in enumerate(is_zero):
+        if val and not in_run:
+            start = i
+            in_run = True
+        elif not val and in_run:
+            runs.append((start, i))
+            in_run = False
+    if in_run:
+        runs.append((start, len(profile)))
+    return [r for r in runs if (r[1] - r[0]) >= min_gap]   # ignore tiny gaps (noise)
+ 
+ 
+def detect_table_boxes(binary):
+    # tables = long straight horizontal/vertical lines, text isn't
+    # use a long thin structuring element (SE) + erosion then dilation so only long lines survive
+    h, w = binary.shape
+ 
+    horiz_se = cv2.getStructuringElement(cv2.MORPH_RECT, (max(w // 20, 20), 1))
+    horiz_lines = cv2.erode(binary, horiz_se)
+    horiz_lines = cv2.dilate(horiz_lines, horiz_se)
+ 
+    vert_se = cv2.getStructuringElement(cv2.MORPH_RECT, (1, max(h // 80, 20)))
+    vert_lines = cv2.erode(binary, vert_se)
+    vert_lines = cv2.dilate(vert_lines, vert_se)
+ 
+    table_mask = cv2.bitwise_or(horiz_lines, vert_lines)   # table = has either kind of line
+ 
+    contours, _ = cv2.findContours(table_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    table_boxes = []
+    for c in contours:
+        x, y, bw, bh = cv2.boundingRect(c)
+        if bw > 0.15 * w and bh > 0.03 * h:   # must be reasonably big, skip stray lines
+            table_boxes.append((x, y, bw, bh))
+ 
+    return table_boxes
+ 
+ 
+def detect_image_boxes(original, min_area_ratio=0.01):
+    # photos aren't just black text on white background - they have colour
+    # and a wide spread of grey values, so flag pixels that are colourful
+    # (high saturation) or mid-grey, then group them into blobs
+    h, w = original.shape[:2]
+    hsv = cv2.cvtColor(original, cv2.COLOR_BGR2HSV)
+    saturation = hsv[:, :, 1]
+    gray = cv2.cvtColor(original, cv2.COLOR_BGR2GRAY)
+ 
+    colourful = saturation > 25
+    mid_grey = (gray > 60) & (gray < 200)
+    photo_like = (colourful | mid_grey).astype(np.uint8) * 255
+ 
+    # closing (dilation then erosion) fills small gaps and joins the blob together
+    se = cv2.getStructuringElement(cv2.MORPH_RECT, (25, 25))
+    photo_mask = cv2.morphologyEx(photo_like, cv2.MORPH_CLOSE, se)
+    photo_mask = cv2.dilate(photo_mask, se, iterations=1)
+ 
+    contours, _ = cv2.findContours(photo_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    image_boxes = []
+    for c in contours:
+        x, y, bw, bh = cv2.boundingRect(c)
+        area_ratio = (bw * bh) / (w * h)
+        if area_ratio < min_area_ratio:
             continue
-
-        # --- Row detection within this column ---
-        col_roi        = binary_bin[:, c_start:c_end]
-        col_horiz_proj = np.sum(col_roi, axis=1)
-        row_cuts       = get_histogram_cuts(col_horiz_proj, threshold=1)
-
-        for r_start, r_end in row_cuts:
-            row_height = r_end - r_start
-
-            # Skip very short regions (single-pixel noise / horizontal rules)
-            if row_height < 15:
-                continue
-
-            p_crop = img[r_start:r_end, c_start:c_end]
-            paragraphs.append(p_crop)
-
-    flush_print(f"\n  Successfully extracted {len(paragraphs)} paragraph(s).")
-
-    if paragraphs:
-        flush_print("  Displaying extracted paragraphs...")
-        plot_all_extracted_paragraphs(paragraphs)
-    else:
-        flush_print("  [Warning] No paragraphs extracted — try lowering the threshold values.")
-
-    return paragraphs
-
-
-# ==========================================
-# MAIN EXECUTION
-# ==========================================
-
-if __name__ == "__main__":
-    target_image = '008.png'
-
-    # Fall back to any image in the working directory if target not found
-    if not os.path.exists(target_image):
-        supported_exts = ('.png', '.jpg', '.jpeg', '.bmp', '.tiff', '.tif')
-        found_images = [
-            f for f in os.listdir('.')
-            if os.path.isfile(f) and f.lower().endswith(supported_exts)
-        ]
-
-        if found_images:
-            target_image = found_images[0]
-            flush_print(f"[Notice] '008.png' not found. Using '{target_image}' instead.")
+        region = photo_like[y:y + bh, x:x + bw]
+        fill_ratio = np.count_nonzero(region) / (bw * bh)
+        if fill_ratio > 0.4:   # box must be mostly photo pixels, not just touching one
+            image_boxes.append((x, y, bw, bh))
+ 
+    return image_boxes
+ 
+ 
+def remove_regions(binary, boxes, padding=6):
+    # blank out table/image boxes so paragraph detection ignores them
+    cleaned = binary.copy()
+    h, w = cleaned.shape
+    for (x, y, bw, bh) in boxes:
+        x0, y0 = max(0, x - padding), max(0, y - padding)
+        x1, y1 = min(w, x + bw + padding), min(h, y + bh + padding)
+        cleaned[y0:y1, x0:x1] = 0
+    return cleaned
+ 
+ 
+def detect_columns(binary, min_gap_width=25):
+    # vertical projection: sum foreground pixels per column
+    # wide zero-gap = empty gutter between two columns
+    h, w = binary.shape
+    col_profile = np.sum(binary > 0, axis=0)
+    gaps = find_zero_runs(col_profile, min_gap_width)
+ 
+    boundaries = [0] + [g[0] for g in gaps if g[0] > 0] + \
+                 [g[1] for g in gaps if g[1] < w] + [w]
+    boundaries = sorted(set(boundaries))
+ 
+    columns = []
+    for i in range(len(boundaries) - 1):
+        x_start, x_end = boundaries[i], boundaries[i + 1]
+        strip = col_profile[x_start:x_end]
+        if np.count_nonzero(strip) > 0:   # skip empty margins
+            columns.append((x_start, x_end))
+ 
+    return columns
+ 
+ 
+def detect_paragraphs_in_column(binary, x_start, x_end,
+                                 min_line_gap=3, paragraph_gap_factor=1.8):
+    # horizontal projection within this column: sum foreground pixels per row
+    # small gap between rows = normal line spacing, bigger gap = new paragraph
+    column_strip = binary[:, x_start:x_end]
+    row_profile = np.sum(column_strip > 0, axis=1)
+    h = len(row_profile)
+ 
+    # get the line-bands (rows that contain text)
+    has_text = row_profile > 0
+    line_bands = []
+    in_band = False
+    start = 0
+    for y, val in enumerate(has_text):
+        if val and not in_band:
+            start = y
+            in_band = True
+        elif not val and in_band:
+            line_bands.append((start, y))
+            in_band = False
+    if in_band:
+        line_bands.append((start, h))
+ 
+    if not line_bands:
+        return []
+ 
+    # median gap = normal line spacing, threshold = what counts as a paragraph break
+    gaps_between = [line_bands[i][0] - line_bands[i - 1][1]
+                     for i in range(1, len(line_bands))]
+    median_gap = np.median(gaps_between) if gaps_between else 0
+    paragraph_gap_threshold = max(median_gap * paragraph_gap_factor, min_line_gap)
+ 
+    # merge line-bands into paragraphs using that threshold
+    paragraphs = []
+    current_start, current_end = line_bands[0]
+    for i in range(1, len(line_bands)):
+        gap = line_bands[i][0] - current_end
+        if gap > paragraph_gap_threshold:
+            paragraphs.append((current_start, current_end))
+            current_start, current_end = line_bands[i]
         else:
-            flush_print(f"[ERROR] No image files found in: {os.getcwd()}")
-            flush_print("        Place an image in the same folder as this script and re-run.")
-            raise SystemExit(1)
-
-    extracted_paragraphs = extract_paragraphs(target_image)
-    flush_print(f"\n[Done] Extracted {len(extracted_paragraphs)} paragraph(s) total.")
+            current_end = line_bands[i][1]
+    paragraphs.append((current_start, current_end))
+ 
+    # fix: a single-line "paragraph" is almost always the last line of the
+    # paragraph before it (e.g. "nunc.") - merge it back up
+    fixed_paragraphs = []
+    for (y1, y2) in paragraphs:
+        is_single_line = any(y1 == b[0] and y2 == b[1] for b in line_bands) and \
+                          not any(b[0] > y1 and b[1] < y2 for b in line_bands)
+        if fixed_paragraphs and is_single_line:
+            prev_y1, _ = fixed_paragraphs[-1]
+            fixed_paragraphs[-1] = (prev_y1, y2)
+        else:
+            fixed_paragraphs.append((y1, y2))
+ 
+    boxes = [(x_start, y1, x_end, y2) for (y1, y2) in fixed_paragraphs]
+    return boxes
+ 
+ 
+def extract_paragraphs(image_path, output_dir, padding=10, min_gap_width=25):
+    os.makedirs(output_dir, exist_ok=True)
+    original, binary = load_and_binarize(image_path)
+    h, w = binary.shape
+ 
+    # remove tables and images first so they're not mistaken for text
+    table_boxes = detect_table_boxes(binary)
+    image_boxes = detect_image_boxes(original)
+    binary_clean = remove_regions(binary, table_boxes + image_boxes)
+ 
+    columns = detect_columns(binary_clean, min_gap_width=min_gap_width)
+ 
+    # left-to-right columns, each already top-to-bottom = correct reading order
+    all_paragraphs = []
+    for (x_start, x_end) in columns:
+        boxes = detect_paragraphs_in_column(binary_clean, x_start, x_end)
+        all_paragraphs.extend(boxes)
+ 
+    overview = original.copy()
+    saved_paths = []
+    for idx, (x1, y1, x2, y2) in enumerate(all_paragraphs, start=1):
+        # small padding so descenders (g/p/y) don't get clipped
+        px1 = max(0, x1 - padding)
+        py1 = max(0, y1 - padding)
+        px2 = min(w, x2 + padding)
+        py2 = min(h, y2 + padding)
+ 
+        crop = original[py1:py2, px1:px2]
+        out_path = os.path.join(output_dir, f"paragraph_{idx}.png")
+        cv2.imwrite(out_path, crop)
+        saved_paths.append(out_path)
+ 
+        cv2.rectangle(overview, (px1, py1), (px2, py2), (0, 0, 255), 3)
+        cv2.putText(overview, str(idx), (px1 + 5, py1 + 35),
+                    cv2.FONT_HERSHEY_SIMPLEX, 1.0, (0, 0, 255), 2)
+ 
+    # mark excluded table/image boxes on the overview too
+    for (x, y, bw, bh) in table_boxes:
+        cv2.rectangle(overview, (x, y), (x + bw, y + bh), (255, 0, 0), 3)
+        cv2.putText(overview, "TABLE (excluded)", (x, max(0, y - 10)),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.8, (255, 0, 0), 2)
+    for (x, y, bw, bh) in image_boxes:
+        cv2.rectangle(overview, (x, y), (x + bw, y + bh), (0, 165, 255), 3)
+        cv2.putText(overview, "IMAGE (excluded)", (x, max(0, y - 10)),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 165, 255), 2)
+ 
+    overview_path = os.path.join(output_dir, "overview.png")
+    cv2.imwrite(overview_path, overview)
+ 
+    print(f"[{os.path.basename(image_path)}] "
+          f"{len(columns)} column(s), {len(table_boxes)} table(s) + {len(image_boxes)} image(s) excluded, "
+          f"{len(all_paragraphs)} paragraph(s) saved -> {output_dir}")
+ 
+    return saved_paths, overview_path
+ 
+ 
+def plot_projection_profiles(image_path, save_path):
+    # plots the row/column histogram profiles, like the diagram in the assignment sheet
+    _, binary = load_and_binarize(image_path)
+    col_profile = np.sum(binary > 0, axis=0)
+    row_profile = np.sum(binary > 0, axis=1)
+ 
+    fig, axes = plt.subplots(1, 2, figsize=(12, 5))
+    axes[0].plot(col_profile)
+    axes[0].set_title("Column (vertical) projection profile")
+    axes[0].set_xlabel("Column number (x)")
+    axes[0].set_ylabel("Foreground pixel count")
+ 
+    axes[1].plot(row_profile)
+    axes[1].set_title("Row (horizontal) projection profile")
+    axes[1].set_xlabel("Row number (y)")
+    axes[1].set_ylabel("Foreground pixel count")
+ 
+    plt.tight_layout()
+    plt.savefig(save_path, dpi=150)
+    plt.close(fig)
+ 
+ 
+if __name__ == "__main__":
+    # use input_images folder if it exists, otherwise read from the script's own folder
+    SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+    input_images_subfolder = os.path.join(SCRIPT_DIR, "input_images")
+ 
+    if os.path.isdir(input_images_subfolder):
+        INPUT_DIR = input_images_subfolder
+    else:
+        INPUT_DIR = SCRIPT_DIR
+        print(f"NOTE: no 'input_images' folder found, reading papers directly from: {INPUT_DIR}\n")
+ 
+    OUTPUT_DIR = os.path.join(SCRIPT_DIR, "output")
+ 
+    # only grab files named as numbers (001.png etc)
+    paper_files = [f for f in sorted(os.listdir(INPUT_DIR))
+                    if f.lower().endswith(".png") and os.path.splitext(f)[0].isdigit()]
+ 
+    if not paper_files:
+        print(f"ERROR: couldn't find any paper images (001.png etc) in {INPUT_DIR}")
+ 
+    for filename in paper_files:
+        image_path = os.path.join(INPUT_DIR, filename)
+        paper_name = os.path.splitext(filename)[0]
+        paper_output_dir = os.path.join(OUTPUT_DIR, paper_name)
+        extract_paragraphs(image_path, paper_output_dir)
